@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>주파수 고정 (FREQUENCY LOCK)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* 트루블랙 레이더/오실로스코프 테마 스타일 */
+    html, body {
+      background-color: #05070a;
+      color: #e6edf7;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .radar-panel {
+      background-color: #0b0f17;
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+
+    .scope-housing {
+      background:
+        radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.045) 0%, rgba(5, 7, 10, 0.98) 76%);
+      box-shadow:
+        inset 0 0 48px rgba(0, 0, 0, 0.92),
+        0 0 0 1px rgba(0, 240, 255, 0.14),
+        0 20px 50px -18px rgba(0, 0, 0, 0.9);
+    }
+
+    /* 커스텀 신호 슬라이더 */
+    input[type="range"].tune-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 10px;
+      border-radius: 9999px;
+      background: #05070a;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      outline: none;
+      touch-action: none;
+    }
+
+    input[type="range"].tune-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      cursor: pointer;
+      border: 2px solid #f8fafc;
+      transition: transform 0.1s ease, box-shadow 0.12s ease;
+    }
+
+    input[type="range"].freq-slider::-webkit-slider-thumb {
+      background: #00f0ff;
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.75);
+    }
+
+    input[type="range"].amp-slider::-webkit-slider-thumb {
+      background: #ff5e62;
+      box-shadow: 0 0 14px rgba(255, 94, 98, 0.75);
+    }
+
+    input[type="range"].tune-slider::-webkit-slider-thumb:active {
+      transform: scale(1.14);
+    }
+
+    input[type="range"].tune-slider::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      cursor: pointer;
+      border: 2px solid #f8fafc;
+    }
+
+    input[type="range"].freq-slider::-moz-range-thumb {
+      background: #00f0ff;
+    }
+
+    input[type="range"].amp-slider::-moz-range-thumb {
+      background: #ff5e62;
+    }
+
+    /* 고정 (LOCK) 버튼 스타일 */
+    .lock-action-btn {
+      background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+      box-shadow:
+        0 5px 0 #0c4a6e,
+        0 10px 24px -6px rgba(14, 165, 233, 0.4);
+      transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.18s ease, filter 0.15s ease;
+    }
+
+    .lock-action-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+
+    .lock-action-btn:active:not(:disabled),
+    .lock-action-btn.pressed {
+      transform: translateY(3px);
+      box-shadow:
+        0 2px 0 #0c4a6e,
+        0 4px 12px -4px rgba(14, 165, 233, 0.35);
+    }
+
+    .lock-action-btn.lock-ready {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      box-shadow:
+        0 5px 0 #064e3b,
+        0 0 26px rgba(16, 185, 129, 0.75);
+    }
+
+    .lock-action-btn.lock-ready:active:not(:disabled),
+    .lock-action-btn.lock-ready.pressed {
+      transform: translateY(3px);
+      box-shadow:
+        0 2px 0 #064e3b,
+        0 0 14px rgba(16, 185, 129, 0.55);
+    }
+
+    @keyframes subtleSweep {
+      0% { transform: translateY(-100%); }
+      100% { transform: translateY(450%); }
+    }
+
+    .radar-sweep-line {
+      animation: subtleSweep 7s linear infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#05070a] text-[#e6edf7]">
+  <!-- 상단 헤더 바 -->
+  <header class="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-1.5">
+    <div class="radar-panel rounded-2xl px-3.5 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
+      <!-- 게임 타이틀 & 레벨/콤보 -->
+      <div class="flex items-center gap-2.5">
+        <span id="headerStatusDot" class="w-2.5 h-2.5 rounded-full bg-[#00f0ff] shadow-[0_0_10px_#00f0ff]"></span>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-sm sm:text-lg font-extrabold tracking-tight text-white">
+            주파수 고정 <span class="font-mono text-xs sm:text-sm text-[#00f0ff]">FREQUENCY LOCK</span>
+          </h1>
+          <span id="levelBadge" class="px-2 py-0.5 text-xs font-mono font-bold rounded-md bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30">
+            LV.1
+          </span>
+          <span id="comboBadge" class="hidden px-2 py-0.5 text-xs font-mono font-bold rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+            x1.0
+          </span>
+        </div>
+      </div>
+
+      <!-- 실드(생명 3) / 점수 / 최고기록 / 최고레벨 / 음소거 -->
+      <div class="flex items-center gap-3 sm:gap-4">
+        <!-- 쉴드(생명 3칸) -->
+        <div class="flex items-center gap-1.5" title="남은 쉴드 (3회)">
+          <span class="hidden md:inline text-[11px] text-slate-400">쉴드</span>
+          <div id="shieldsContainer" class="flex items-center gap-1">
+            <span class="shield-pip w-3 h-4 rounded-sm bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.65)] transition-all duration-150"></span>
+            <span class="shield-pip w-3 h-4 rounded-sm bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.65)] transition-all duration-150"></span>
+            <span class="shield-pip w-3 h-4 rounded-sm bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.65)] transition-all duration-150"></span>
+          </div>
+        </div>
+
+        <!-- 현재 점수 -->
+        <div class="text-right">
+          <div class="text-[10px] text-slate-400">점수</div>
+          <div id="scoreText" class="text-xs sm:text-base font-mono font-bold text-white">0</div>
+        </div>
+
+        <!-- 최고 점수 -->
+        <div class="text-right">
+          <div class="text-[10px] text-slate-400">최고점수</div>
+          <div id="bestScoreText" class="text-xs sm:text-base font-mono font-bold text-[#00f0ff]">0</div>
+        </div>
+
+        <!-- 최고 레벨 -->
+        <div class="text-right">
+          <div class="text-[10px] text-slate-400">최고레벨</div>
+          <div id="bestLevelText" class="text-xs sm:text-base font-mono font-bold text-emerald-400">LV.1</div>
+        </div>
+
+        <!-- 점수 대시보드 버튼 -->
+        <button
+          id="openDashboardBtn"
+          type="button"
+          class="px-2.5 sm:px-3 py-2 rounded-xl bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/35 text-[#00f0ff] font-mono text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+          title="점수 대시보드 열기"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+          </svg>
+          <span>점수 대시보드</span>
+        </button>
+
+        <!-- 사운드 음소거 토글 -->
+        <button
+          id="muteToggleBtn"
+          type="button"
+          aria-label="사운드 음소거 전환"
+          title="사운드 켜기/끄기"
+          class="p-2.5 rounded-xl bg-[#05070a] hover:bg-slate-800/80 border border-slate-700/80 text-slate-200 transition-colors cursor-pointer"
+        >
+          <svg id="iconSoundOn" class="w-4 h-4 sm:w-5 sm:h-5 text-[#00f0ff]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+          </svg>
+          <svg id="iconSoundOff" class="hidden w-4 h-4 sm:w-5 sm:h-5 text-[#ff5e62]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 메인 게임 영역 -->
+  <main class="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-6 pb-4 pt-1 flex flex-col gap-2.5 sm:gap-3.5">
+    <!-- 텔레메트리 게이지 바 (일치율 / 고정 기준선 / 남은 시간 / 신호 변조) -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+      <!-- 실시간 일치율 -->
+      <div class="radar-panel rounded-xl px-3 py-2">
+        <div class="flex items-center justify-between text-xs mb-1">
+          <span class="text-slate-400">일치율</span>
+          <span id="alignmentValueText" class="font-mono font-bold text-[#00f0ff]">0.0%</span>
+        </div>
+        <div class="relative w-full h-2.5 rounded-full bg-[#05070a] overflow-hidden border border-slate-800">
+          <div id="alignmentBarFill" class="h-full w-0 rounded-full bg-[#00f0ff] transition-all duration-75"></div>
+          <!-- 고정 기준선 마커 -->
+          <div id="thresholdMarker" class="absolute top-0 bottom-0 w-0.5 bg-emerald-400/90" style="left: 85%;"></div>
+        </div>
+        <div class="flex justify-between text-[10px] font-mono text-slate-400 mt-1">
+          <span>고정 기준</span>
+          <span id="thresholdLabelText" class="text-emerald-400 font-semibold">85% 이상</span>
+        </div>
+      </div>
+
+      <!-- 위상 & 고조파 정합도 -->
+      <div class="radar-panel rounded-xl px-3 py-2 flex flex-col justify-between">
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-slate-400">위상 / 고조파</span>
+          <span id="harmonicMatchText" class="font-mono font-bold text-slate-200">0%</span>
+        </div>
+        <div class="flex items-center justify-between text-[11px] font-mono mt-1">
+          <span id="lockStatePill" class="px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300">조율 중</span>
+          <span id="phaseDeltaText" class="text-slate-400">Δφ 0.00</span>
+        </div>
+      </div>
+
+      <!-- 남은 시간 -->
+      <div class="radar-panel rounded-xl px-3 py-2">
+        <div class="flex items-center justify-between text-xs mb-1">
+          <span class="text-slate-400">남은 시간</span>
+          <span id="timeLeftText" class="font-mono font-bold text-white">18.0s</span>
+        </div>
+        <div class="w-full h-2.5 rounded-full bg-[#05070a] overflow-hidden border border-slate-800">
+          <div id="timeBarFill" class="h-full w-full rounded-full bg-[#00f0ff] transition-all duration-75"></div>
+        </div>
+        <div class="flex justify-between text-[10px] font-mono text-slate-400 mt-1">
+          <span>성공 시 +시간</span>
+          <span class="text-sky-300">+2.5s</span>
+        </div>
+      </div>
+
+      <!-- 현재 신호 변조 패턴 -->
+      <div class="radar-panel rounded-xl px-3 py-2 flex flex-col justify-between">
+        <div class="text-[11px] text-slate-400">신호 특성</div>
+        <div id="anomalyModeText" class="text-xs sm:text-sm font-bold text-[#ff5e62] truncate">
+          기본 정현파
+        </div>
+        <div id="anomalySubText" class="text-[10px] font-mono text-slate-400 truncate">
+          변조 없음
+        </div>
+      </div>
+    </section>
+
+    <!-- 오실로스코프 캔버스 영역 -->
+    <section class="relative scope-housing rounded-2xl overflow-hidden flex-1 min-h-[250px] sm:min-h-[320px] md:min-h-[360px]">
+      <!-- 은은한 레이더 스윕 라인 -->
+      <div class="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-[#00f0ff]/[0.04] to-transparent radar-sweep-line z-10"></div>
+
+      <!-- 상단 범례 & 피드백 배너 -->
+      <div class="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-3 text-[11px] sm:text-xs bg-[#05070a]/85 border border-slate-800/90 px-3 py-1 rounded-lg backdrop-blur-sm">
+          <span class="flex items-center gap-1.5 text-[#00f0ff] font-semibold">
+            <span class="inline-block w-4 h-0.5 bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]"></span>
+            내 신호
+          </span>
+          <span class="flex items-center gap-1.5 text-[#ff5e62] font-semibold">
+            <span class="inline-block w-4 border-t-2 border-dashed border-[#ff5e62]"></span>
+            목표 신호
+          </span>
+          <span class="flex items-center gap-1.5 text-emerald-400 font-semibold">
+            <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+            고정 가능
+          </span>
+        </div>
+
+        <div id="feedbackBanner" class="text-xs font-mono font-semibold px-3 py-1 rounded-lg bg-[#05070a]/85 border border-slate-800 text-slate-200 backdrop-blur-sm">
+          대기 중
+        </div>
+      </div>
+
+      <!-- 오실로스코프 캔버스 -->
+      <canvas id="oscilloscopeCanvas" class="block w-full h-full"></canvas>
+
+      <!-- 시작 / 게임오버 오버레이 -->
+      <div id="modalOverlay" class="absolute inset-0 z-30 flex items-center justify-center bg-[#05070a]/88 backdrop-blur-md p-4">
+        <div class="radar-panel w-full max-w-md rounded-2xl p-5 sm:p-6 shadow-2xl text-center">
+          <div id="modalTag" class="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30 mb-3">
+            SIGNAL OPERATOR CONSOLE
+          </div>
+          <h2 id="modalTitle" class="text-xl sm:text-2xl font-extrabold text-white mb-2">
+            주파수 고정 (FREQUENCY LOCK)
+          </h2>
+          <p id="modalDescription" class="text-xs sm:text-sm text-slate-300 leading-relaxed mb-4">
+            <span class="text-[#00f0ff] font-semibold">내 신호</span>의 주파수(Hz)와 진폭(%)을 조절해
+            <span class="text-[#ff5e62] font-semibold">목표 신호</span>와 일치시킨 뒤
+            <span class="text-emerald-400 font-semibold">고정 (LOCK)</span>하세요!
+          </p>
+
+          <!-- 게임 오버 기록 요약 -->
+          <div id="runSummaryBox" class="hidden grid-cols-3 gap-2 rounded-xl bg-[#05070a]/90 border border-slate-800 p-3 mb-3">
+            <div>
+              <div class="text-[11px] text-slate-400">최종 점수</div>
+              <div id="summaryScore" class="text-base sm:text-lg font-mono font-bold text-white">0</div>
+            </div>
+            <div>
+              <div class="text-[11px] text-slate-400">도달 레벨</div>
+              <div id="summaryLevel" class="text-base sm:text-lg font-mono font-bold text-[#00f0ff]">LV.1</div>
+            </div>
+            <div>
+              <div class="text-[11px] text-slate-400">최고 기록</div>
+              <div id="summaryBest" class="text-base sm:text-lg font-mono font-bold text-emerald-400">0</div>
+            </div>
+          </div>
+
+          <!-- 게임 오버 시 콜사인 등록 영역 -->
+          <div id="callsignSubmitBox" class="hidden rounded-xl bg-[#05070a]/90 border border-slate-800 p-3 mb-4 text-left">
+            <label for="gameoverCallsignInput" class="block text-[11px] font-mono text-slate-400 mb-1.5">
+              운용자 콜사인 (LEADERBOARD CALLSIGN)
+            </label>
+            <div class="flex items-center gap-2">
+              <input
+                id="gameoverCallsignInput"
+                type="text"
+                maxlength="16"
+                placeholder="OPERATOR-01"
+                class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#0b0f17] border border-slate-700/90 focus:border-[#00f0ff] focus:outline-none font-mono text-xs sm:text-sm text-white"
+              />
+              <button
+                id="submitRunScoreBtn"
+                type="button"
+                class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#05070a] font-mono font-extrabold text-xs shrink-0 transition-colors cursor-pointer"
+              >
+                순위 등록
+              </button>
+            </div>
+            <div id="callsignStatusText" class="mt-1.5 text-[11px] font-mono text-slate-400">
+              최고기록 랭킹에 현재 작전 기록을 남길 수 있습니다.
+            </div>
+          </div>
+
+          <!-- 조작 안내 -->
+          <div class="text-left rounded-xl bg-[#05070a]/85 border border-slate-800/90 p-3 mb-5 text-xs text-slate-300 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-400">주파수 (1.00~8.00 Hz)</span>
+              <span class="font-mono text-[#00f0ff]">←/→, A/D, -0.05/+0.05</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-400">진폭 (20%~100%)</span>
+              <span class="font-mono text-[#ff5e62]">↑/↓, W/S, -1%/+1%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-400">신호 고정</span>
+              <span class="font-mono text-emerald-400">Space / Enter · 고정 (LOCK)</span>
+            </div>
+          </div>
+
+          <button
+            id="modalStartBtn"
+            type="button"
+            class="w-full py-3.5 px-5 rounded-xl font-extrabold text-sm sm:text-base text-[#05070a] bg-[#00f0ff] hover:brightness-110 active:scale-[0.99] transition-all shadow-[0_0_24px_rgba(0,240,255,0.4)] cursor-pointer"
+          >
+            작전 시작
+          </button>
+
+          <button
+            id="modalDashboardBtn"
+            type="button"
+            class="mt-2.5 w-full py-2.5 px-4 rounded-xl font-mono font-bold text-xs sm:text-sm text-[#00f0ff] bg-[#05070a]/90 hover:bg-slate-900 border border-[#00f0ff]/35 transition-colors cursor-pointer"
+          >
+            점수 대시보드 보기
+          </button>
+        </div>
+      </div>
+
+      <!-- 점수 대시보드 모달 -->
+      <div id="dashboardModal" class="hidden absolute inset-0 z-40 flex items-center justify-center bg-[#05070a]/92 backdrop-blur-md p-3 sm:p-5">
+        <div class="radar-panel w-full max-w-2xl max-h-full flex flex-col rounded-2xl p-4 sm:p-6 shadow-2xl border border-[#00f0ff]/25">
+          <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-800/90">
+            <div>
+              <div class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30 mb-1.5">
+                TOP OPERATORS RANKING
+              </div>
+              <h2 class="text-lg sm:text-xl font-extrabold text-white">점수 대시보드</h2>
+              <p class="text-xs text-slate-400 mt-0.5">최고 점수 및 도달 레벨 기준 운용자 순위표</p>
+            </div>
+            <button
+              id="closeDashboardBtn"
+              type="button"
+              aria-label="점수 대시보드 닫기"
+              class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-slate-200 cursor-pointer"
+            >
+              닫기 [ESC]
+            </button>
+          </div>
+
+          <!-- 내 콜사인 설정 및 현재 기록 빠른 저장 -->
+          <div class="mt-3 rounded-xl bg-[#05070a]/90 border border-slate-800/90 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2 flex-1 min-w-0">
+              <span class="text-[11px] font-mono text-slate-400 shrink-0">콜사인</span>
+              <input
+                id="dashboardCallsignInput"
+                type="text"
+                maxlength="16"
+                placeholder="OPERATOR-01"
+                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0b0f17] border border-slate-700/80 focus:border-[#00f0ff] focus:outline-none font-mono text-xs text-white"
+              />
+              <button
+                id="saveCallsignBtn"
+                type="button"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/70 font-mono text-xs font-bold text-slate-100 shrink-0 cursor-pointer"
+              >
+                저장
+              </button>
+            </div>
+            <button
+              id="recordCurrentScoreBtn"
+              type="button"
+              class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 font-mono text-xs font-bold text-emerald-300 shrink-0 cursor-pointer"
+            >
+              현재 점수 순위 반영
+            </button>
+          </div>
+
+          <!-- 순위 테이블 -->
+          <div class="mt-3 overflow-auto flex-1 rounded-xl border border-slate-800/90 bg-[#05070a]/80">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-800 text-[11px] font-mono text-slate-400 bg-[#0b0f17]/90">
+                  <th class="py-2.5 px-3">순위</th>
+                  <th class="py-2.5 px-3">콜사인</th>
+                  <th class="py-2.5 px-3 text-right">최고 점수</th>
+                  <th class="py-2.5 px-3 text-right">최고 레벨</th>
+                  <th class="py-2.5 px-3 text-right hidden sm:table-cell">기록 일시</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboardBody" class="divide-y divide-slate-800/70 text-xs font-mono"></tbody>
+            </table>
+          </div>
+
+          <!-- 하단 관리 액션 -->
+          <div class="mt-3 pt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span id="leaderboardCountText" class="font-mono text-slate-400">총 0개 기록</span>
+            <div class="flex items-center gap-2">
+              <button
+                id="resetLeaderboardBtn"
+                type="button"
+                class="px-3 py-1.5 rounded-lg bg-[#ff5e62]/10 hover:bg-[#ff5e62]/20 border border-[#ff5e62]/35 font-mono text-xs font-bold text-[#ff5e62] cursor-pointer"
+              >
+                초기화
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 하단 컨트롤 콘솔 (주파수 / 진폭 / 고정 LOCK) -->
+    <section class="radar-panel rounded-2xl p-3 sm:p-4">
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+        <!-- 주파수 컨트롤 -->
+        <div class="md:col-span-4 rounded-xl bg-[#05070a]/85 border border-slate-800/90 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <label for="frequencySlider" class="text-xs sm:text-sm font-bold text-[#00f0ff] flex items-center gap-1.5">
+              <span>주파수</span>
+              <span class="text-[11px] font-mono text-slate-400">[←/→ · A/D]</span>
+            </label>
+            <span id="frequencyReadout" class="text-xs sm:text-sm font-mono font-bold text-white">2.50 Hz</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              id="freqMinusBtn"
+              aria-label="주파수 -0.05 Hz"
+              class="px-2.5 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#00f0ff]/20 border border-slate-700/80 font-mono text-xs font-bold text-[#00f0ff] shrink-0 cursor-pointer"
+            >-0.05</button>
+            <input
+              id="frequencySlider"
+              type="range"
+              min="1.00"
+              max="8.00"
+              step="0.01"
+              value="2.50"
+              class="tune-slider freq-slider"
+            />
+            <button
+              type="button"
+              id="freqPlusBtn"
+              aria-label="주파수 +0.05 Hz"
+              class="px-2.5 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#00f0ff]/20 border border-slate-700/80 font-mono text-xs font-bold text-[#00f0ff] shrink-0 cursor-pointer"
+            >+0.05</button>
+          </div>
+        </div>
+
+        <!-- 진폭 컨트롤 -->
+        <div class="md:col-span-4 rounded-xl bg-[#05070a]/85 border border-slate-800/90 p-3">
+          <div class="flex items-center justify-between mb-2">
+            <label for="amplitudeSlider" class="text-xs sm:text-sm font-bold text-[#ff5e62] flex items-center gap-1.5">
+              <span>진폭</span>
+              <span class="text-[11px] font-mono text-slate-400">[↑/↓ · W/S]</span>
+            </label>
+            <span id="amplitudeReadout" class="text-xs sm:text-sm font-mono font-bold text-white">60%</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              id="ampMinusBtn"
+              aria-label="진폭 -1%"
+              class="px-2.5 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#ff5e62]/20 border border-slate-700/80 font-mono text-xs font-bold text-[#ff5e62] shrink-0 cursor-pointer"
+            >-1%</button>
+            <input
+              id="amplitudeSlider"
+              type="range"
+              min="20"
+              max="100"
+              step="1"
+              value="60"
+              class="tune-slider amp-slider"
+            />
+            <button
+              type="button"
+              id="ampPlusBtn"
+              aria-label="진폭 +1%"
+              class="px-2.5 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 active:bg-[#ff5e62]/20 border border-slate-700/80 font-mono text-xs font-bold text-[#ff5e62] shrink-0 cursor-pointer"
+            >+1%</button>
+          </div>
+        </div>
+
+        <!-- 고정 (LOCK) 버튼 -->
+        <div class="md:col-span-4">
+          <button
+            id="lockSignalBtn"
+            type="button"
+            class="lock-action-btn w-full py-3.5 sm:py-4 px-5 rounded-xl font-extrabold text-sm sm:text-base tracking-wide text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+          >
+            <span class="flex items-center gap-2">
+              <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+              고정 (LOCK)
+            </span>
+            <span id="lockSubLabel" class="text-[11px] font-mono font-medium text-white/90">
+              [SPACE / ENTER] 기준 달성 시 고정
+            </span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    /**
+     * 주파수 고정 (FREQUENCY LOCK)
+     * 실시간 오실로스코프 파형 동조 및 신호 고정 미니게임
+     */
+    (function () {
+      'use strict';
+
+      // ==========================================
+      // 1. Web Audio API 신시사이저 (조율 틱 / 고정 차임 / 오류 버즈)
+      // ==========================================
+      class RadarAudio {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.lastTickAt = 0;
+        }
+
+        unlock() {
+          if (this.muted) return null;
+          try {
+            if (!this.ctx) {
+              const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+              if (!AudioContextClass) return null;
+              this.ctx = new AudioContextClass();
+            }
+            if (this.ctx.state === 'suspended') {
+              this.ctx.resume().catch(() => {});
+            }
+            return this.ctx;
+          } catch (_) {
+            return null;
+          }
+        }
+
+        setMuted(muteState) {
+          this.muted = Boolean(muteState);
+        }
+
+        playTuneFeedback(alignmentPercent) {
+          const ctx = this.unlock();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+          if (now - this.lastTickAt < 0.055) return;
+          this.lastTickAt = now;
+
+          try {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            const ratio = Math.max(0, Math.min(1, alignmentPercent / 100));
+            const pitch = 240 + ratio * 520;
+            osc.frequency.setValueAtTime(pitch, now);
+
+            gain.gain.setValueAtTime(0.025, now);
+            gain.gain.exponentialRampToValueAtTime(0.0007, now + 0.045);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.05);
+          } catch (_) {}
+        }
+
+        playLockSuccess(combo) {
+          const ctx = this.unlock();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime;
+            const mult = Math.min(1.3, 1 + Math.max(0, combo - 1) * 0.04);
+            const freqs = [587.33 * mult, 783.99 * mult, 987.77 * mult];
+            freqs.forEach((f, i) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'triangle';
+              const t = now + i * 0.055;
+              osc.frequency.setValueAtTime(f, t);
+
+              gain.gain.setValueAtTime(0.001, t);
+              gain.gain.linearRampToValueAtTime(0.085, t + 0.015);
+              gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(t);
+              osc.stop(t + 0.24);
+            });
+          } catch (_) {}
+        }
+
+        playErrorBuzz() {
+          const ctx = this.unlock();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(160, now);
+            osc.frequency.linearRampToValueAtTime(88, now + 0.25);
+
+            gain.gain.setValueAtTime(0.075, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.29);
+          } catch (_) {}
+        }
+
+        playGameOver() {
+          const ctx = this.unlock();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime;
+            const notes = [349.23, 311.13, 261.63, 196.0];
+            notes.forEach((f, idx) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sawtooth';
+              const t = now + idx * 0.11;
+              osc.frequency.setValueAtTime(f, t);
+
+              gain.gain.setValueAtTime(0.065, t);
+              gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(t);
+              osc.stop(t + 0.26);
+            });
+          } catch (_) {}
+        }
+      }
+
+      // ==========================================
+      // 2. 상수 및 상태 변수
+      // ==========================================
+      const STORAGE_BEST_SCORE = 'freq_lock_best_score_v2';
+      const STORAGE_BEST_LEVEL = 'freq_lock_best_level_v2';
+      const STORAGE_LEADERBOARD = 'freq_lock_leaderboard_v1';
+      const STORAGE_CALLSIGN = 'freq_lock_callsign_v1';
+
+      const DEFAULT_CALLSIGN = 'OPERATOR-01';
+      const MAX_LEADERBOARD_ENTRIES = 15;
+
+      const INITIAL_SAMPLE_RECORDS = [
+        { id: 'seed-1', callsign: 'VORTEX-09', score: 6420, level: 12, dateLabel: '2026-12-05', isPlayer: false },
+        { id: 'seed-2', callsign: 'ECHO-WAVE', score: 4890, level: 9, dateLabel: '2026-12-06', isPlayer: false },
+        { id: 'seed-3', callsign: 'PULSE-77', score: 3560, level: 7, dateLabel: '2026-12-06', isPlayer: false },
+        { id: 'seed-4', callsign: 'NOVA-SIG', score: 2410, level: 5, dateLabel: '2026-12-07', isPlayer: false },
+        { id: 'seed-5', callsign: 'DRIFT-03', score: 1380, level: 3, dateLabel: '2026-12-07', isPlayer: false }
+      ];
+
+      const FREQ_MIN = 1.0;
+      const FREQ_MAX = 8.0;
+      const AMP_MIN = 20;
+      const AMP_MAX = 100;
+      const MAX_SHIELDS = 3;
+
+      const audio = new RadarAudio();
+
+      const game = {
+        mode: 'START', // 'START' | 'PLAYING' | 'GAMEOVER'
+        dashboardOpen: false,
+        score: 0,
+        bestScore: 0,
+        level: 1,
+        bestLevel: 1,
+        combo: 0,
+        shields: MAX_SHIELDS,
+        callsign: DEFAULT_CALLSIGN,
+        lastRecordedRunScore: -1,
+        highlightedEntryId: null,
+        leaderboard: [],
+
+        // 플레이어 신호 파라미터
+        playerFreq: 2.5,
+        playerAmp: 60, // 20 ~ 100 (%)
+        playerPhase: 0,
+
+        // 목표 신호 파라미터 & 변조 속성
+        targetFreq: 4.2,
+        targetAmp: 75, // 20 ~ 100 (%)
+        targetPhase: 0,
+        harmonicRatio: 0,    // 고조파 강도 (0 ~ 0.35)
+        harmonicOrder: 3,    // 2 또는 3차 고조파
+        phaseDriftRate: 0,   // 위상 드리프트 속도 (rad/s)
+        interferenceAmp: 0,  // 간섭 노이즈 진폭
+        interferenceTimer: 0,
+        activeInterference: 0,
+
+        // 레벨 제한시간 및 고정 임계치
+        lockThreshold: 85,   // 85%에서 시작해 레벨에 따라 점진 상승 (최대 94%)
+        levelDuration: 18.0,
+        timeLeft: 18.0,
+        elapsed: 0,
+
+        // 실시간 일치율 지표 (0 ~ 100)
+        alignment: 0,
+        harmonicMatch: 0,
+        phaseDelta: 0,
+
+        // 화면 피드백 플래시
+        flashAlpha: 0,
+        flashRgb: '16, 185, 129',
+
+        // 키보드 연속 입력 상태
+        heldKeys: {
+          freqDec: false,
+          freqInc: false,
+          ampInc: false,
+          ampDec: false
+        },
+
+        lastTimeMs: 0,
+        viewWidth: 800,
+        viewHeight: 360,
+        dpr: 1
+      };
+
+      // ==========================================
+      // 3. DOM 엘리먼트 참조
+      // ==========================================
+      const ui = {
+        canvas: document.getElementById('oscilloscopeCanvas'),
+        headerStatusDot: document.getElementById('headerStatusDot'),
+        levelBadge: document.getElementById('levelBadge'),
+        comboBadge: document.getElementById('comboBadge'),
+        shieldsContainer: document.getElementById('shieldsContainer'),
+        scoreText: document.getElementById('scoreText'),
+        bestScoreText: document.getElementById('bestScoreText'),
+        bestLevelText: document.getElementById('bestLevelText'),
+        muteToggleBtn: document.getElementById('muteToggleBtn'),
+        iconSoundOn: document.getElementById('iconSoundOn'),
+        iconSoundOff: document.getElementById('iconSoundOff'),
+
+        alignmentValueText: document.getElementById('alignmentValueText'),
+        alignmentBarFill: document.getElementById('alignmentBarFill'),
+        thresholdMarker: document.getElementById('thresholdMarker'),
+        thresholdLabelText: document.getElementById('thresholdLabelText'),
+        harmonicMatchText: document.getElementById('harmonicMatchText'),
+        lockStatePill: document.getElementById('lockStatePill'),
+        phaseDeltaText: document.getElementById('phaseDeltaText'),
+        timeLeftText: document.getElementById('timeLeftText'),
+        timeBarFill: document.getElementById('timeBarFill'),
+        anomalyModeText: document.getElementById('anomalyModeText'),
+        anomalySubText: document.getElementById('anomalySubText'),
+        feedbackBanner: document.getElementById('feedbackBanner'),
+
+        modalOverlay: document.getElementById('modalOverlay'),
+        modalTag: document.getElementById('modalTag'),
+        modalTitle: document.getElementById('modalTitle'),
+        modalDescription: document.getElementById('modalDescription'),
+        runSummaryBox: document.getElementById('runSummaryBox'),
+        summaryScore: document.getElementById('summaryScore'),
+        summaryLevel: document.getElementById('summaryLevel'),
+        summaryBest: document.getElementById('summaryBest'),
+        callsignSubmitBox: document.getElementById('callsignSubmitBox'),
+        gameoverCallsignInput: document.getElementById('gameoverCallsignInput'),
+        submitRunScoreBtn: document.getElementById('submitRunScoreBtn'),
+        callsignStatusText: document.getElementById('callsignStatusText'),
+        modalStartBtn: document.getElementById('modalStartBtn'),
+        modalDashboardBtn: document.getElementById('modalDashboardBtn'),
+
+        openDashboardBtn: document.getElementById('openDashboardBtn'),
+        dashboardModal: document.getElementById('dashboardModal'),
+        closeDashboardBtn: document.getElementById('closeDashboardBtn'),
+        dashboardCallsignInput: document.getElementById('dashboardCallsignInput'),
+        saveCallsignBtn: document.getElementById('saveCallsignBtn'),
+        recordCurrentScoreBtn: document.getElementById('recordCurrentScoreBtn'),
+        leaderboardBody: document.getElementById('leaderboardBody'),
+        leaderboardCountText: document.getElementById('leaderboardCountText'),
+        resetLeaderboardBtn: document.getElementById('resetLeaderboardBtn'),
+
+        frequencySlider: document.getElementById('frequencySlider'),
+        amplitudeSlider: document.getElementById('amplitudeSlider'),
+        frequencyReadout: document.getElementById('frequencyReadout'),
+        amplitudeReadout: document.getElementById('amplitudeReadout'),
+        freqMinusBtn: document.getElementById('freqMinusBtn'),
+        freqPlusBtn: document.getElementById('freqPlusBtn'),
+        ampMinusBtn: document.getElementById('ampMinusBtn'),
+        ampPlusBtn: document.getElementById('ampPlusBtn'),
+        lockSignalBtn: document.getElementById('lockSignalBtn'),
+        lockSubLabel: document.getElementById('lockSubLabel')
+      };
+
+      const ctx = ui.canvas.getContext('2d');
+
+      // ==========================================
+      // 4. LocalStorage 저장/로드 & 점수 대시보드 관리
+      // ==========================================
+      function formatShortDate(dateObj = new Date()) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+
+      function sanitizeCallsign(raw) {
+        const cleaned = String(raw || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9가-힣_-]/g, '')
+          .slice(0, 16);
+        return cleaned || DEFAULT_CALLSIGN;
+      }
+
+      function sortLeaderboard(entries) {
+        return [...entries].sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          if (b.level !== a.level) return b.level - a.level;
+          return String(b.dateLabel || '').localeCompare(String(a.dateLabel || ''));
+        });
+      }
+
+      function saveLeaderboardToStorage() {
+        try {
+          localStorage.setItem(STORAGE_LEADERBOARD, JSON.stringify(game.leaderboard));
+        } catch (_) {}
+      }
+
+      function setCallsignEverywhere(rawName, persist = true) {
+        const clean = sanitizeCallsign(rawName);
+        game.callsign = clean;
+        ui.gameoverCallsignInput.value = clean;
+        ui.dashboardCallsignInput.value = clean;
+        if (persist) {
+          try {
+            localStorage.setItem(STORAGE_CALLSIGN, clean);
+          } catch (_) {}
+        }
+        return clean;
+      }
+
+      function recordScoreToLeaderboard(scoreVal, levelVal, customCallsign) {
+        const cleanScore = Math.max(0, Math.floor(Number(scoreVal) || 0));
+        const cleanLevel = Math.max(1, Math.floor(Number(levelVal) || 1));
+        const cleanName = setCallsignEverywhere(customCallsign || game.callsign, true);
+
+        const newEntry = {
+          id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          callsign: cleanName,
+          score: cleanScore,
+          level: cleanLevel,
+          dateLabel: formatShortDate(new Date()),
+          isPlayer: true
+        };
+
+        game.leaderboard = sortLeaderboard([newEntry, ...game.leaderboard]).slice(0, MAX_LEADERBOARD_ENTRIES);
+        game.highlightedEntryId = newEntry.id;
+        game.lastRecordedRunScore = cleanScore;
+        saveLeaderboardToStorage();
+        renderLeaderboardTable();
+        return newEntry;
+      }
+
+      function resetLeaderboardToSamples() {
+        game.leaderboard = sortLeaderboard(
+          INITIAL_SAMPLE_RECORDS.map((item) => ({ ...item }))
+        );
+        game.highlightedEntryId = null;
+        game.lastRecordedRunScore = -1;
+        saveLeaderboardToStorage();
+        renderLeaderboardTable();
+      }
+
+      function renderLeaderboardTable() {
+        const sorted = sortLeaderboard(game.leaderboard);
+        game.leaderboard = sorted;
+        ui.leaderboardCountText.textContent = `총 ${sorted.length}개 기록 · 내 콜사인: ${game.callsign}`;
+
+        if (sorted.length === 0) {
+          ui.leaderboardBody.innerHTML = `
+            <tr>
+              <td colspan="5" class="py-8 px-4 text-center text-slate-400">
+                등록된 순위 기록이 없습니다. 작전을 완료해 첫 기록을 남겨보세요.
+              </td>
+            </tr>
+          `;
+          return;
+        }
+
+        ui.leaderboardBody.innerHTML = sorted
+          .map((entry, idx) => {
+            const rank = idx + 1;
+            const isHighlighted = entry.id === game.highlightedEntryId;
+            const isPlayerRow = Boolean(entry.isPlayer) || entry.callsign === game.callsign;
+
+            let rankBadge = `<span class="text-slate-400">#${rank}</span>`;
+            if (rank === 1) {
+              rankBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 font-extrabold">#1 GOLD</span>`;
+            } else if (rank === 2) {
+              rankBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded bg-slate-300/15 text-slate-200 border border-slate-400/35 font-bold">#2 SILVER</span>`;
+            } else if (rank === 3) {
+              rankBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-500/40 font-bold">#3 BRONZE</span>`;
+            }
+
+            const rowClass = isHighlighted
+              ? 'bg-emerald-500/15 text-white'
+              : isPlayerRow
+                ? 'bg-[#00f0ff]/[0.06] text-slate-100'
+                : 'text-slate-200 hover:bg-slate-800/40';
+
+            const escapedName = String(entry.callsign)
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+
+            return `
+              <tr class="${rowClass} transition-colors">
+                <td class="py-2.5 px-3 whitespace-nowrap">${rankBadge}</td>
+                <td class="py-2.5 px-3 font-bold ${isHighlighted ? 'text-emerald-300' : 'text-[#00f0ff]'} whitespace-nowrap">
+                  ${escapedName}
+                </td>
+                <td class="py-2.5 px-3 text-right font-extrabold text-white whitespace-nowrap">
+                  ${Number(entry.score).toLocaleString()}
+                </td>
+                <td class="py-2.5 px-3 text-right text-emerald-400 font-bold whitespace-nowrap">
+                  LV.${Number(entry.level)}
+                </td>
+                <td class="py-2.5 px-3 text-right text-slate-400 hidden sm:table-cell whitespace-nowrap">
+                  ${entry.dateLabel || '-'}
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+      }
+
+      function openDashboardModal() {
+        game.dashboardOpen = true;
+        ui.dashboardCallsignInput.value = game.callsign;
+        renderLeaderboardTable();
+        ui.dashboardModal.classList.remove('hidden');
+      }
+
+      function closeDashboardModal() {
+        game.dashboardOpen = false;
+        ui.dashboardModal.classList.add('hidden');
+      }
+
+      function loadRecords() {
+        try {
+          const s = parseInt(localStorage.getItem(STORAGE_BEST_SCORE) || '0', 10);
+          const l = parseInt(localStorage.getItem(STORAGE_BEST_LEVEL) || '1', 10);
+          const savedCallsign = localStorage.getItem(STORAGE_CALLSIGN);
+          game.bestScore = Number.isFinite(s) && s > 0 ? s : 0;
+          game.bestLevel = Number.isFinite(l) && l > 1 ? l : 1;
+          setCallsignEverywhere(savedCallsign || DEFAULT_CALLSIGN, false);
+
+          const rawBoard = localStorage.getItem(STORAGE_LEADERBOARD);
+          if (rawBoard) {
+            const parsed = JSON.parse(rawBoard);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              game.leaderboard = sortLeaderboard(parsed).slice(0, MAX_LEADERBOARD_ENTRIES);
+            } else {
+              game.leaderboard = sortLeaderboard(INITIAL_SAMPLE_RECORDS.map((item) => ({ ...item })));
+              saveLeaderboardToStorage();
+            }
+          } else {
+            game.leaderboard = sortLeaderboard(INITIAL_SAMPLE_RECORDS.map((item) => ({ ...item })));
+            saveLeaderboardToStorage();
+          }
+        } catch (_) {
+          game.bestScore = 0;
+          game.bestLevel = 1;
+          setCallsignEverywhere(DEFAULT_CALLSIGN, false);
+          game.leaderboard = sortLeaderboard(INITIAL_SAMPLE_RECORDS.map((item) => ({ ...item })));
+        }
+      }
+
+      function persistRecords() {
+        try {
+          if (game.score > game.bestScore) {
+            game.bestScore = game.score;
+          }
+          if (game.level > game.bestLevel) {
+            game.bestLevel = game.level;
+          }
+          localStorage.setItem(STORAGE_BEST_SCORE, String(Math.floor(game.bestScore)));
+          localStorage.setItem(STORAGE_BEST_LEVEL, String(Math.floor(game.bestLevel)));
+        } catch (_) {}
+      }
+
+      // ==========================================
+      // 5. 레벨별 목표 신호 및 변조 패턴 생성
+      // ==========================================
+      function randBetween(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      function setupLevelTarget(level) {
+        // 고정 기준선은 레벨 1에서 85%로 시작해 레벨당 약 0.75%씩 상승 (최대 94%)
+        game.lockThreshold = Math.min(94, Number((85 + (level - 1) * 0.75).toFixed(1)));
+        game.levelDuration = Math.max(10.0, 18.5 - (level - 1) * 0.45);
+        game.timeLeft = game.levelDuration;
+
+        // 목표 주파수 & 진폭 생성 (현재 플레이어 값과 적당한 거리 유지)
+        let f = randBetween(FREQ_MIN + 0.35, FREQ_MAX - 0.35);
+        if (Math.abs(f - game.playerFreq) < 0.7) {
+          f = f > 4.5 ? f - 1.4 : f + 1.4;
+        }
+        game.targetFreq = Math.round(Math.max(FREQ_MIN + 0.15, Math.min(FREQ_MAX - 0.15, f)) * 100) / 100;
+
+        let a = randBetween(AMP_MIN + 8, AMP_MAX - 4);
+        if (Math.abs(a - game.playerAmp) < 14) {
+          a = a > 60 ? a - 22 : a + 22;
+        }
+        game.targetAmp = Math.round(Math.max(AMP_MIN + 4, Math.min(AMP_MAX - 2, a)));
+
+        game.targetPhase = randBetween(0, Math.PI * 2);
+        game.harmonicRatio = 0;
+        game.harmonicOrder = 3;
+        game.phaseDriftRate = 0;
+        game.interferenceAmp = 0;
+        game.activeInterference = 0;
+        game.interferenceTimer = randBetween(1.1, 2.2);
+
+        // 레벨 진행에 따른 고조파 / 위상 드리프트 / 간섭 변조 활성화
+        if (level === 1) {
+          ui.anomalyModeText.textContent = '기본 정현파';
+          ui.anomalySubText.textContent = '주파수·진폭 일치 시 고정';
+        } else if (level === 2) {
+          game.harmonicRatio = 0.16;
+          game.harmonicOrder = 2;
+          ui.anomalyModeText.textContent = '2차 고조파 (Harmonic)';
+          ui.anomalySubText.textContent = '배음 성분 포함';
+        } else if (level === 3) {
+          game.phaseDriftRate = (Math.random() < 0.5 ? -1 : 1) * 1.9;
+          ui.anomalyModeText.textContent = '위상 드리프트 (Phase Drift)';
+          ui.anomalySubText.textContent = '목표 위상이 서서히 이동';
+        } else if (level === 4) {
+          game.interferenceAmp = 0.12;
+          ui.anomalyModeText.textContent = '간섭 노이즈 (Interference)';
+          ui.anomalySubText.textContent = '주기적 신호 교란 발생';
+        } else {
+          // 레벨 5 이상 복합 변조
+          const comboPattern = level % 3;
+          if (comboPattern === 0) {
+            game.harmonicRatio = Math.min(0.32, 0.14 + level * 0.015);
+            game.harmonicOrder = 3;
+            game.phaseDriftRate = (Math.random() < 0.5 ? -1 : 1) * Math.min(3.6, 1.6 + level * 0.14);
+            ui.anomalyModeText.textContent = '고조파 + 위상 드리프트';
+            ui.anomalySubText.textContent = '복합 파형 동조 요구';
+          } else if (comboPattern === 1) {
+            game.phaseDriftRate = (Math.random() < 0.5 ? -1 : 1) * Math.min(3.4, 1.5 + level * 0.12);
+            game.interferenceAmp = Math.min(0.18, 0.08 + level * 0.008);
+            ui.anomalyModeText.textContent = '드리프트 + 간섭 교란';
+            ui.anomalySubText.textContent = '위상 이동 및 노이즈 공존';
+          } else {
+            game.harmonicRatio = Math.min(0.34, 0.16 + level * 0.014);
+            game.harmonicOrder = 2;
+            game.interferenceAmp = Math.min(0.18, 0.08 + level * 0.008);
+            ui.anomalyModeText.textContent = '고조파 + 간섭 교란';
+            ui.anomalySubText.textContent = '배음과 간섭 파형 주의';
+          }
+        }
+
+        syncHeaderAndBadges();
+      }
+
+      // ==========================================
+      // 6. 플레이어 주파수 / 진폭 업데이트 & 실시간 일치율 계산
+      // ==========================================
+      function updatePlayerParams(newFreq, newAmp, playTick = true) {
+        const clampedFreq = Math.max(FREQ_MIN, Math.min(FREQ_MAX, Number(newFreq)));
+        const clampedAmp = Math.max(AMP_MIN, Math.min(AMP_MAX, Number(newAmp)));
+
+        const roundedFreq = Math.round(clampedFreq * 100) / 100;
+        const roundedAmp = Math.round(clampedAmp);
+
+        const changed = roundedFreq !== game.playerFreq || roundedAmp !== game.playerAmp;
+        game.playerFreq = roundedFreq;
+        game.playerAmp = roundedAmp;
+
+        ui.frequencySlider.value = game.playerFreq.toFixed(2);
+        ui.amplitudeSlider.value = String(game.playerAmp);
+        ui.frequencyReadout.textContent = `${game.playerFreq.toFixed(2)} Hz`;
+        ui.amplitudeReadout.textContent = `${game.playerAmp}%`;
+
+        computeAlignment();
+        if (changed && game.mode === 'PLAYING' && playTick) {
+          audio.playTuneFeedback(game.alignment);
+        }
+      }
+
+      function computeAlignment() {
+        // 1) 주파수 일치도 (0 ~ 1)
+        const freqDiff = Math.abs(game.playerFreq - game.targetFreq);
+        const freqAccuracy = Math.max(0, 1 - freqDiff / 1.45);
+
+        // 2) 진폭 일치도 (0 ~ 1)
+        const ampDiff = Math.abs(game.playerAmp - game.targetAmp);
+        const ampAccuracy = Math.max(0, 1 - ampDiff / 24);
+
+        // 3) 위상 및 고조파 정합도 (0 ~ 1)
+        let rawPhaseDiff = Math.abs((game.playerPhase - game.targetPhase) % (Math.PI * 2));
+        if (rawPhaseDiff > Math.PI) rawPhaseDiff = Math.PI * 2 - rawPhaseDiff;
+        game.phaseDelta = rawPhaseDiff;
+
+        const phaseAlign = Math.max(0, 1 - rawPhaseDiff / Math.PI);
+        const harmonicFactor = game.harmonicRatio > 0
+          ? Math.max(0, 1 - game.harmonicRatio * 1.15 - freqDiff * 0.25)
+          : 0.92 + 0.08 * phaseAlign;
+
+        const harmonicScore = Math.max(0, Math.min(1, phaseAlign * 0.65 + harmonicFactor * 0.35));
+        game.harmonicMatch = harmonicScore * 100;
+
+        // 4) 종합 일치율 (0.0% ~ 100.0%)
+        const weighted = freqAccuracy * 0.5 + ampAccuracy * 0.35 + harmonicScore * 0.15;
+        const pct = Math.max(0, Math.min(100, Math.pow(weighted, 0.88) * 100));
+        game.alignment = Math.round(pct * 10) / 10;
+      }
+
+      function isLockReady() {
+        return game.alignment >= game.lockThreshold;
+      }
+
+      // ==========================================
+      // 7. 신호 고정 (LOCK) 판정 및 진행
+      // ==========================================
+      function triggerLockAttempt() {
+        if (game.mode !== 'PLAYING') return;
+
+        computeAlignment();
+        if (isLockReady()) {
+          // 고정 성공!
+          game.combo += 1;
+          const comboMult = 1 + Math.min(3.5, (game.combo - 1) * 0.25);
+          const accuracyBonus = Math.round(game.alignment * 3);
+          const timeBonus = Math.round(game.timeLeft * 20);
+          const levelBase = 150 + game.level * 40;
+          const gained = Math.round((levelBase + accuracyBonus + timeBonus) * comboMult);
+
+          game.score += gained;
+          game.level += 1;
+          game.timeLeft = Math.min(game.levelDuration, game.timeLeft + 2.5);
+
+          persistRecords();
+          game.flashRgb = '16, 185, 129';
+          game.flashAlpha = 0.32;
+          audio.playLockSuccess(game.combo);
+          setFeedback(`고정 완료! +${gained.toLocaleString()}점 (LV.${game.level})`, 'text-emerald-400 border-emerald-500/40');
+
+          setupLevelTarget(game.level);
+          updateHudMeters();
+        } else {
+          // 기준 미달 고정 시도 -> 쉴드 감소
+          applyShieldLoss(`일치율 부족 (${game.alignment.toFixed(1)}% < ${game.lockThreshold}%)`);
+        }
+      }
+
+      function applyShieldLoss(reason) {
+        if (game.mode !== 'PLAYING') return;
+
+        game.shields -= 1;
+        game.combo = 0;
+        game.flashRgb = '255, 94, 98';
+        game.flashAlpha = 0.36;
+        audio.playErrorBuzz();
+        syncHeaderAndBadges();
+
+        if (game.shields <= 0) {
+          endGameRun();
+        } else {
+          setFeedback(`${reason} · 쉴드 -1`, 'text-[#ff5e62] border-[#ff5e62]/45');
+          setupLevelTarget(game.level);
+          updateHudMeters();
+        }
+      }
+
+      function startGameRun() {
+        audio.unlock();
+        game.mode = 'PLAYING';
+        game.score = 0;
+        game.level = 1;
+        game.combo = 0;
+        game.shields = MAX_SHIELDS;
+        game.elapsed = 0;
+        game.flashAlpha = 0;
+
+        ui.modalOverlay.classList.add('hidden');
+        ui.runSummaryBox.classList.add('hidden');
+        ui.runSummaryBox.classList.remove('grid');
+        ui.callsignSubmitBox.classList.add('hidden');
+        game.lastRecordedRunScore = -1;
+
+        updatePlayerParams(2.5, 60, false);
+        setupLevelTarget(1);
+        setFeedback('파형을 맞춰 고정 (LOCK)하세요', 'text-[#00f0ff] border-[#00f0ff]/35');
+        syncHeaderAndBadges();
+        updateHudMeters();
+      }
+
+      function endGameRun() {
+        game.mode = 'GAMEOVER';
+        persistRecords();
+        audio.playGameOver();
+        syncHeaderAndBadges();
+
+        ui.modalTag.textContent = 'LINK TERMINATED // GAME OVER';
+        ui.modalTag.className = 'inline-flex items-center px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-[#ff5e62]/15 text-[#ff5e62] border border-[#ff5e62]/35 mb-3';
+        ui.modalTitle.textContent = '신호 고정 실패 (GAME OVER)';
+        ui.modalDescription.textContent = '쉴드가 모두 소진되었습니다. 주파수와 진폭을 빠르게 조율해 다시 도전하세요.';
+
+        ui.summaryScore.textContent = game.score.toLocaleString();
+        ui.summaryLevel.textContent = `LV.${game.level}`;
+        ui.summaryBest.textContent = game.bestScore.toLocaleString();
+        ui.runSummaryBox.classList.remove('hidden');
+        ui.runSummaryBox.classList.add('grid');
+
+        ui.gameoverCallsignInput.value = game.callsign;
+        ui.callsignSubmitBox.classList.remove('hidden');
+        ui.submitRunScoreBtn.disabled = false;
+        ui.submitRunScoreBtn.textContent = '순위 등록';
+        ui.callsignStatusText.textContent = `콜사인 [${game.callsign}]으로 ${game.score.toLocaleString()}점 기록을 등록하세요.`;
+        ui.callsignStatusText.className = 'mt-1.5 text-[11px] font-mono text-slate-400';
+
+        ui.modalStartBtn.textContent = '다시 시작';
+        ui.modalOverlay.classList.remove('hidden');
+      }
+
+      // ==========================================
+      // 8. HUD 및 상태 텍스트 갱신
+      // ==========================================
+      function setFeedback(msg, borderAndTextClass) {
+        ui.feedbackBanner.textContent = msg;
+        ui.feedbackBanner.className = `text-xs font-mono font-semibold px-3 py-1 rounded-lg bg-[#05070a]/85 border backdrop-blur-sm ${borderAndTextClass || 'text-slate-200 border-slate-800'}`;
+      }
+
+      function syncHeaderAndBadges() {
+        ui.levelBadge.textContent = `LV.${game.level}`;
+        ui.scoreText.textContent = game.score.toLocaleString();
+        ui.bestScoreText.textContent = game.bestScore.toLocaleString();
+        ui.bestLevelText.textContent = `LV.${game.bestLevel}`;
+
+        if (game.combo > 1) {
+          const mult = (1 + Math.min(3.5, (game.combo - 1) * 0.25)).toFixed(2);
+          ui.comboBadge.textContent = `${game.combo} COMBO (x${mult})`;
+          ui.comboBadge.classList.remove('hidden');
+        } else {
+          ui.comboBadge.classList.add('hidden');
+        }
+
+        const pips = ui.shieldsContainer.querySelectorAll('.shield-pip');
+        pips.forEach((pip, idx) => {
+          if (idx < game.shields) {
+            pip.className = 'shield-pip w-3 h-4 rounded-sm bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.65)] transition-all duration-150';
+          } else {
+            pip.className = 'shield-pip w-3 h-4 rounded-sm bg-slate-800/90 border border-slate-700/80 transition-all duration-150';
+          }
+        });
+
+        ui.thresholdLabelText.textContent = `${game.lockThreshold.toFixed(0)}% 이상`;
+        ui.thresholdMarker.style.left = `${Math.min(98, Math.max(5, game.lockThreshold))}%`;
+      }
+
+      function updateHudMeters() {
+        const ready = isLockReady();
+        ui.alignmentValueText.textContent = `${game.alignment.toFixed(1)}%`;
+        ui.alignmentBarFill.style.width = `${game.alignment}%`;
+
+        if (ready) {
+          ui.alignmentValueText.className = 'font-mono font-bold text-emerald-400';
+          ui.alignmentBarFill.className = 'h-full rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.75)] transition-all duration-75';
+          ui.lockStatePill.textContent = 'LOCK READY';
+          ui.lockStatePill.className = 'px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold';
+          ui.lockSignalBtn.classList.add('lock-ready');
+          ui.lockSubLabel.textContent = '기준 도달! 지금 고정 (LOCK)';
+          ui.headerStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_12px_#10b981]';
+        } else {
+          ui.alignmentValueText.className = 'font-mono font-bold text-[#00f0ff]';
+          ui.alignmentBarFill.className = 'h-full rounded-full bg-[#00f0ff] transition-all duration-75';
+          ui.lockStatePill.textContent = '조율 중';
+          ui.lockStatePill.className = 'px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300';
+          ui.lockSignalBtn.classList.remove('lock-ready');
+          ui.lockSubLabel.textContent = `[SPACE / ENTER] ${game.lockThreshold.toFixed(0)}% 이상 시 고정`;
+          ui.headerStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-[#00f0ff] shadow-[0_0_10px_#00f0ff]';
+        }
+
+        ui.harmonicMatchText.textContent = `${Math.round(game.harmonicMatch)}%`;
+        ui.phaseDeltaText.textContent = `Δφ ${game.phaseDelta.toFixed(2)}`;
+
+        const safeTime = Math.max(0, game.timeLeft);
+        ui.timeLeftText.textContent = `${safeTime.toFixed(1)}s`;
+        const timePct = Math.max(0, Math.min(100, (safeTime / game.levelDuration) * 100));
+        ui.timeBarFill.style.width = `${timePct}%`;
+
+        if (timePct <= 25) {
+          ui.timeBarFill.className = 'h-full rounded-full bg-[#ff5e62] transition-all duration-75';
+          ui.timeLeftText.className = 'font-mono font-bold text-[#ff5e62]';
+        } else {
+          ui.timeBarFill.className = 'h-full rounded-full bg-[#00f0ff] transition-all duration-75';
+          ui.timeLeftText.className = 'font-mono font-bold text-white';
+        }
+      }
+
+      // ==========================================
+      // 9. 게임 프레임 업데이트
+      // ==========================================
+      function tickSimulation(dt) {
+        game.elapsed += dt;
+        game.playerPhase += dt * (2.4 + game.playerFreq * 0.45);
+        game.targetPhase += dt * (2.4 + game.targetFreq * 0.45) + game.phaseDriftRate * dt;
+
+        if (game.flashAlpha > 0) {
+          game.flashAlpha = Math.max(0, game.flashAlpha - dt * 1.1);
+        }
+
+        if (game.activeInterference > 0) {
+          game.activeInterference = Math.max(0, game.activeInterference - dt * 1.5);
+        }
+
+        if (game.mode !== 'PLAYING') {
+          computeAlignment();
+          updateHudMeters();
+          return;
+        }
+
+        // 키보드 홀드 연속 조절
+        const freqRate = 2.8; // Hz / sec
+        const ampRate = 42;   // % / sec
+        let df = 0;
+        let da = 0;
+        if (game.heldKeys.freqDec) df -= freqRate * dt;
+        if (game.heldKeys.freqInc) df += freqRate * dt;
+        if (game.heldKeys.ampInc) da += ampRate * dt;
+        if (game.heldKeys.ampDec) da -= ampRate * dt;
+
+        if (df !== 0 || da !== 0) {
+          updatePlayerParams(game.playerFreq + df, game.playerAmp + da, true);
+        } else {
+          computeAlignment();
+        }
+
+        // 간섭 노이즈 주기 발생
+        if (game.interferenceAmp > 0) {
+          game.interferenceTimer -= dt;
+          if (game.interferenceTimer <= 0) {
+            game.activeInterference = game.interferenceAmp;
+            game.interferenceTimer = randBetween(1.3, 2.5);
+          }
+        }
+
+        // 타이머 감소
+        game.timeLeft -= dt;
+        if (game.timeLeft <= 0) {
+          game.timeLeft = 0;
+          applyShieldLoss('시간 초과');
+          return;
+        }
+
+        if (isLockReady() && game.feedbackBanner.textContent === '파형을 맞춰 고정 (LOCK)하세요') {
+          setFeedback('고정 임계치 도달! [고정 (LOCK)] 누르세요', 'text-emerald-400 border-emerald-500/40');
+        }
+
+        updateHudMeters();
+      }
+
+      // ==========================================
+      // 10. 반응형 캔버스 크기 조정 및 오실로스코프 그리기
+      // ==========================================
+      function handleResize() {
+        const host = ui.canvas.parentElement;
+        if (!host) return;
+        const rect = host.getBoundingClientRect();
+        const w = Math.max(280, Math.floor(rect.width));
+        const h = Math.max(220, Math.floor(rect.height));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        game.viewWidth = w;
+        game.viewHeight = h;
+        game.dpr = dpr;
+
+        ui.canvas.width = Math.floor(w * dpr);
+        ui.canvas.height = Math.floor(h * dpr);
+      }
+
+      function sampleTargetWave(nx) {
+        const theta = nx * Math.PI * 2 * game.targetFreq + game.targetPhase;
+        const ampNorm = game.targetAmp / 100;
+        let val = Math.sin(theta) * ampNorm;
+
+        // 레벨 변조: 고조파 성분 추가
+        if (game.harmonicRatio > 0) {
+          val += Math.sin(theta * game.harmonicOrder + game.targetPhase * 0.5) * game.harmonicRatio * ampNorm;
+        }
+
+        // 레벨 변조: 주기적 간섭 노이즈
+        if (game.activeInterference > 0.005) {
+          const glitch = Math.sin(nx * 64 + game.elapsed * 38) * 0.7 + Math.cos(nx * 29 - game.elapsed * 24) * 0.3;
+          val += glitch * game.activeInterference;
+        }
+
+        return val;
+      }
+
+      function samplePlayerWave(nx) {
+        const theta = nx * Math.PI * 2 * game.playerFreq + game.playerPhase;
+        const ampNorm = game.playerAmp / 100;
+        return Math.sin(theta) * ampNorm;
+      }
+
+      function renderOscilloscope() {
+        const w = game.viewWidth;
+        const h = game.viewHeight;
+        const centerY = h * 0.5;
+        const maxAmplitudePx = h * 0.37;
+        const ready = isLockReady();
+
+        ctx.save();
+        ctx.scale(game.dpr, game.dpr);
+
+        // 트루블랙 배경
+        ctx.fillStyle = '#05070a';
+        ctx.fillRect(0, 0, w, h);
+
+        // 고정 가능 상태일 때 미세한 에메랄드 글로우 테두리
+        if (ready && game.mode === 'PLAYING') {
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.32)';
+          ctx.lineWidth = 3;
+          ctx.strokeRect(2, 2, w - 4, h - 4);
+        }
+
+        // 레이더/오실로스코프 그리드
+        const vDivs = 12;
+        const hDivs = 8;
+        ctx.lineWidth = 1;
+        for (let i = 1; i < vDivs; i++) {
+          const x = (w / vDivs) * i;
+          ctx.strokeStyle = i === vDivs / 2 ? 'rgba(0, 240, 255, 0.14)' : 'rgba(148, 163, 184, 0.06)';
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+          ctx.stroke();
+        }
+        for (let j = 1; j < hDivs; j++) {
+          const y = (h / hDivs) * j;
+          ctx.strokeStyle = j === hDivs / 2 ? 'rgba(0, 240, 255, 0.16)' : 'rgba(148, 163, 184, 0.06)';
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+
+        const step = Math.max(2, Math.floor(w / 340));
+
+        // 1) 목표 신호 파형 (앰버/코랄 #ff5e62 점선)
+        ctx.save();
+        ctx.strokeStyle = '#ff5e62';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([8, 6]);
+        ctx.shadowColor = 'rgba(255, 94, 98, 0.55)';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += step) {
+          const nx = x / w;
+          const y = centerY - sampleTargetWave(nx) * maxAmplitudePx;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 2) 내 신호 파형 (시안 #00f0ff, 고정 기준 도달 시 에메랄드 #10b981 하이라이트)
+        ctx.save();
+        const playerColor = ready ? '#10b981' : '#00f0ff';
+        ctx.strokeStyle = playerColor;
+        ctx.lineWidth = ready ? 3.4 : 2.8;
+        ctx.setLineDash([]);
+        ctx.shadowColor = ready ? 'rgba(16, 185, 129, 0.75)' : 'rgba(0, 240, 255, 0.65)';
+        ctx.shadowBlur = ready ? 16 : 11;
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += step) {
+          const nx = x / w;
+          const y = centerY - samplePlayerWave(nx) * maxAmplitudePx;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 고정/오류 순간 플래시
+        if (game.flashAlpha > 0.01) {
+          ctx.fillStyle = `rgba(${game.flashRgb}, ${game.flashAlpha})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        // 하단 우측 주파수/진폭 텔레메트리
+        ctx.fillStyle = 'rgba(226, 237, 247, 0.72)';
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(
+          `목표 ${game.targetFreq.toFixed(2)}Hz / ${game.targetAmp}%  |  내 신호 ${game.playerFreq.toFixed(2)}Hz / ${game.playerAmp}%`,
+          w - 14,
+          h - 12
+        );
+
+        ctx.restore();
+      }
+
+      // ==========================================
+      // 11. 메인 루프
+      // ==========================================
+      function loop(nowMs) {
+        if (!game.lastTimeMs) game.lastTimeMs = nowMs;
+        const dt = Math.min(0.05, Math.max(0.001, (nowMs - game.lastTimeMs) / 1000));
+        game.lastTimeMs = nowMs;
+
+        tickSimulation(dt);
+        renderOscilloscope();
+        requestAnimationFrame(loop);
+      }
+
+      // ==========================================
+      // 12. 입력 이벤트 바인딩
+      // ==========================================
+      function attachEvents() {
+        window.addEventListener('resize', handleResize);
+
+        ui.frequencySlider.addEventListener('input', (e) => {
+          updatePlayerParams(parseFloat(e.target.value), game.playerAmp, true);
+        });
+
+        ui.amplitudeSlider.addEventListener('input', (e) => {
+          updatePlayerParams(game.playerFreq, parseInt(e.target.value, 10), true);
+        });
+
+        ui.freqMinusBtn.addEventListener('click', () => {
+          updatePlayerParams(game.playerFreq - 0.05, game.playerAmp, true);
+        });
+
+        ui.freqPlusBtn.addEventListener('click', () => {
+          updatePlayerParams(game.playerFreq + 0.05, game.playerAmp, true);
+        });
+
+        ui.ampMinusBtn.addEventListener('click', () => {
+          updatePlayerParams(game.playerFreq, game.playerAmp - 1, true);
+        });
+
+        ui.ampPlusBtn.addEventListener('click', () => {
+          updatePlayerParams(game.playerFreq, game.playerAmp + 1, true);
+        });
+
+        ui.lockSignalBtn.addEventListener('click', () => {
+          if (game.mode === 'PLAYING') {
+            triggerLockAttempt();
+          }
+        });
+
+        ui.modalStartBtn.addEventListener('click', () => {
+          startGameRun();
+        });
+
+        ui.modalDashboardBtn.addEventListener('click', () => {
+          openDashboardModal();
+        });
+
+        ui.openDashboardBtn.addEventListener('click', () => {
+          openDashboardModal();
+        });
+
+        ui.closeDashboardBtn.addEventListener('click', () => {
+          closeDashboardModal();
+        });
+
+        ui.dashboardModal.addEventListener('click', (e) => {
+          if (e.target === ui.dashboardModal) {
+            closeDashboardModal();
+          }
+        });
+
+        ui.saveCallsignBtn.addEventListener('click', () => {
+          const clean = setCallsignEverywhere(ui.dashboardCallsignInput.value, true);
+          renderLeaderboardTable();
+          ui.leaderboardCountText.textContent = `콜사인 [${clean}] 저장됨 · 총 ${game.leaderboard.length}개 기록`;
+        });
+
+        ui.recordCurrentScoreBtn.addEventListener('click', () => {
+          const entry = recordScoreToLeaderboard(game.score, game.level, ui.dashboardCallsignInput.value);
+          ui.leaderboardCountText.textContent = `[${entry.callsign}] ${entry.score.toLocaleString()}점 순위 반영 완료`;
+        });
+
+        ui.submitRunScoreBtn.addEventListener('click', () => {
+          if (game.lastRecordedRunScore === game.score) {
+            setCallsignEverywhere(ui.gameoverCallsignInput.value, true);
+            openDashboardModal();
+            return;
+          }
+          const entry = recordScoreToLeaderboard(game.score, game.level, ui.gameoverCallsignInput.value);
+          ui.callsignStatusText.textContent = `[${entry.callsign}] ${entry.score.toLocaleString()}점 (LV.${entry.level}) 순위 등록 완료!`;
+          ui.callsignStatusText.className = 'mt-1.5 text-[11px] font-mono text-emerald-400';
+          ui.submitRunScoreBtn.textContent = '대시보드 보기';
+        });
+
+        ui.resetLeaderboardBtn.addEventListener('click', () => {
+          resetLeaderboardToSamples();
+        });
+
+        ui.muteToggleBtn.addEventListener('click', () => {
+          const next = !audio.muted;
+          audio.setMuted(next);
+          if (!next) audio.unlock();
+          ui.iconSoundOn.classList.toggle('hidden', next);
+          ui.iconSoundOff.classList.toggle('hidden', !next);
+        });
+
+        window.addEventListener('keydown', (e) => {
+          const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+          const isTypingInInput = activeTag === 'input' || activeTag === 'textarea';
+
+          if (game.dashboardOpen) {
+            if (e.code === 'Escape') {
+              e.preventDefault();
+              closeDashboardModal();
+            }
+            return;
+          }
+
+          if (isTypingInInput) {
+            if (e.code === 'Enter' && game.mode === 'GAMEOVER' && document.activeElement === ui.gameoverCallsignInput) {
+              e.preventDefault();
+              ui.submitRunScoreBtn.click();
+            }
+            return;
+          }
+
+          const code = e.code;
+          const k = e.key.toLowerCase();
+
+          if (
+            code === 'ArrowLeft' || code === 'ArrowRight' ||
+            code === 'ArrowUp' || code === 'ArrowDown' ||
+            code === 'Space'
+          ) {
+            e.preventDefault();
+          }
+
+          if (game.mode !== 'PLAYING') {
+            if (code === 'Enter' || code === 'Space') {
+              startGameRun();
+            }
+            return;
+          }
+
+          if (code === 'ArrowLeft' || k === 'a') game.heldKeys.freqDec = true;
+          if (code === 'ArrowRight' || k === 'd') game.heldKeys.freqInc = true;
+          if (code === 'ArrowUp' || k === 'w') game.heldKeys.ampInc = true;
+          if (code === 'ArrowDown' || k === 's') game.heldKeys.ampDec = true;
+
+          if ((code === 'Space' || code === 'Enter') && !e.repeat) {
+            ui.lockSignalBtn.classList.add('pressed');
+            triggerLockAttempt();
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          const code = e.code;
+          const k = e.key.toLowerCase();
+
+          if (code === 'ArrowLeft' || k === 'a') game.heldKeys.freqDec = false;
+          if (code === 'ArrowRight' || k === 'd') game.heldKeys.freqInc = false;
+          if (code === 'ArrowUp' || k === 'w') game.heldKeys.ampInc = false;
+          if (code === 'ArrowDown' || k === 's') game.heldKeys.ampDec = false;
+
+          if (code === 'Space' || code === 'Enter') {
+            ui.lockSignalBtn.classList.remove('pressed');
+          }
+        });
+
+        window.addEventListener('blur', () => {
+          game.heldKeys.freqDec = false;
+          game.heldKeys.freqInc = false;
+          game.heldKeys.ampInc = false;
+          game.heldKeys.ampDec = false;
+          ui.lockSignalBtn.classList.remove('pressed');
+        });
+      }
+
+      // ==========================================
+      // 13. 초기화 실행
+      // ==========================================
+      window.addEventListener('DOMContentLoaded', () => {
+        loadRecords();
+        renderLeaderboardTable();
+        updatePlayerParams(2.5, 60, false);
+        setupLevelTarget(1);
+        syncHeaderAndBadges();
+        updateHudMeters();
+        handleResize();
+        attachEvents();
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>
